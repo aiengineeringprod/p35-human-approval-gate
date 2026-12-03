@@ -1,0 +1,1672 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "P35 Human Approval Gate",
+    "description": "\nA human approval gate for agent actions.\n\n* **Risk tiers** come from an action catalog plus rules. LOW executes automatically, MEDIUM, HIGH and\n  CRITICAL need a human, BLOCKED is denied by default.\n* **Payload binding:** an approval records the SHA-256 of the exact payload. Changing the payload revokes it.\n* **Separation of duties:** a requester can never approve or deny their own request.\n* **Expiry and escalation:** approvals lapse after a tier-specific TTL. Escalated requests need a senior approver.\n* **Authentication:** send `X-API-Key`. The key maps to tenant, caller and role. The body cannot set identity.\n",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Process liveness",
+        "description": "Returns ok while the process serves requests.",
+        "operationId": "live_health_live_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Live Health Live Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Readiness including the database",
+        "description": "Returns 200 when the repository answers a ping, otherwise 503.",
+        "operationId": "ready_health_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Prometheus metrics",
+        "description": "Counters for transitions, retries and denials.",
+        "operationId": "metrics_metrics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "summary": "Describe the caller's session and the active policy",
+        "description": "Returns tenant, caller, role, the action catalog with base tiers, the rule list and TTLs.",
+        "operationId": "session_api_v1_session_get",
+        "parameters": [
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/proposals": {
+      "post": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Ask the agent for a schema-validated action proposal",
+        "description": "Runs the proposer. The output is validated against ActionProposal and is NOT submitted. Submit it with POST /actions to start the gate.",
+        "operationId": "propose_api_v1_proposals_post",
+        "parameters": [
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/actions": {
+      "post": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Submit an agent action for risk classification and gating",
+        "description": "Classifies the action. LOW is auto-approved and executed. MEDIUM, HIGH and CRITICAL wait for a human. BLOCKED is denied. Requires an Idempotency-Key header; a replay returns 200 with Idempotent-Replayed: true.",
+        "operationId": "submit_action_api_v1_actions_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          },
+          "400": {
+            "description": "IDEMPOTENCY_KEY_REQUIRED."
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "List approval requests visible to the caller",
+        "description": "Requesters see their own requests. Approvers and auditors see the whole tenant. Use status=pending_approval,escalated,approved to list open work regardless of age.",
+        "operationId": "list_actions_api_v1_actions_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated statuses, e.g. pending_approval,escalated.",
+              "title": "Status"
+            },
+            "description": "Comma-separated statuses, e.g. pending_approval,escalated."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Newest first.",
+              "default": 100,
+              "title": "Limit"
+            },
+            "description": "Newest first."
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ActionView"
+                  },
+                  "title": "Response List Actions Api V1 Actions Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{approval_id}": {
+      "get": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Get one approval request",
+        "operationId": "get_action_api_v1_actions__approval_id__get",
+        "parameters": [
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Approval Id"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{approval_id}/events": {
+      "get": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Audit trail for one approval request",
+        "description": "Records step, actor, outcome and policy version. Payloads are never copied into the trail.",
+        "operationId": "action_events_api_v1_actions__approval_id__events_get",
+        "parameters": [
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Approval Id"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EventView"
+                  },
+                  "title": "Response Action Events Api V1 Actions  Approval Id  Events Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/actions/sweep-expired": {
+      "post": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Expire every open request whose approval window has elapsed",
+        "operationId": "sweep_expired_api_v1_actions_sweep_expired_post",
+        "parameters": [
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SweepView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{approval_id}/approve": {
+      "post": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Approve a request bound to the reviewed payload hash",
+        "description": "The reviewer must send the payload_hash they inspected. A different payload, an expired window, a self-approval or a missing senior role are each rejected with a distinct code.",
+        "operationId": "approve_api_v1_actions__approval_id__approve_post",
+        "parameters": [
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Approval Id"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{approval_id}/deny": {
+      "post": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Deny a pending request",
+        "operationId": "deny_api_v1_actions__approval_id__deny_post",
+        "parameters": [
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Approval Id"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{approval_id}/escalate": {
+      "post": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Escalate a pending request to a senior approver",
+        "description": "After escalation only a senior_approver may approve or deny.",
+        "operationId": "escalate_api_v1_actions__approval_id__escalate_post",
+        "parameters": [
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Approval Id"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReasonIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{approval_id}/cancel": {
+      "post": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Withdraw a pending request (requester only)",
+        "operationId": "cancel_api_v1_actions__approval_id__cancel_post",
+        "parameters": [
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Approval Id"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{approval_id}/execute": {
+      "post": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Execute an approved request with the exact approved payload",
+        "description": "Re-hashes the payload. A changed payload revokes the approval (409). A failed execution returns 502 after the bounded retry budget; a timeout returns 504 with an unknown outcome and is never retried blindly.",
+        "operationId": "execute_api_v1_actions__approval_id__execute_post",
+        "parameters": [
+          {
+            "name": "approval_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Approval Id"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExecuteIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN or FAULT_INJECTION_DISABLED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          },
+          "502": {
+            "description": "EXECUTOR_UNAVAILABLE after the retry budget."
+          },
+          "504": {
+            "description": "Unknown remote outcome: DEPENDENCY_TIMEOUT."
+          }
+        }
+      }
+    },
+    "/api/v1/code/{slug}": {
+      "get": {
+        "tags": [
+          "Knowledge base"
+        ],
+        "summary": "Read one allowlisted source module",
+        "description": "Returns the source of a module named in the Code Explained tab. Unknown slugs return 404.",
+        "operationId": "read_code_api_v1_code__slug__get",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Read Code Api V1 Code  Slug  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActionIn": {
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 5,
+            "title": "Purpose",
+            "description": "Why the agent wants this action."
+          },
+          "action_type": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_]{2,39}$",
+            "title": "Action Type",
+            "description": "Catalog action, for example transfer_funds."
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload",
+            "description": "Exact action arguments. The approval binds to their hash."
+          },
+          "reference_payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Payload",
+            "description": "Optional previously reviewed payload, used to show a reviewer the diff."
+          },
+          "deadline_seconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 60.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "purpose",
+          "action_type",
+          "payload"
+        ],
+        "title": "ActionIn",
+        "description": "An action an agent wants to perform. Tenant and caller come from the API key, not this body.",
+        "examples": [
+          {
+            "action_type": "transfer_funds",
+            "deadline_seconds": 5,
+            "payload": {
+              "amount_cents": 150000,
+              "currency": "USD",
+              "to_account": "acct-7781"
+            },
+            "purpose": "Pay approved vendor invoice 4411",
+            "reference_payload": {
+              "amount_cents": 150000,
+              "currency": "USD",
+              "to_account": "acct-7781"
+            }
+          }
+        ]
+      },
+      "ActionView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "requester_id": {
+            "type": "string",
+            "title": "Requester Id"
+          },
+          "purpose": {
+            "type": "string",
+            "title": "Purpose"
+          },
+          "action_type": {
+            "type": "string",
+            "title": "Action Type"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload"
+          },
+          "payload_hash": {
+            "type": "string",
+            "title": "Payload Hash"
+          },
+          "diff": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Diff"
+          },
+          "risk_tier": {
+            "type": "string",
+            "title": "Risk Tier"
+          },
+          "rule_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rule Codes"
+          },
+          "route": {
+            "type": "string",
+            "title": "Route"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "approver_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approver Id"
+          },
+          "approved_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved Hash"
+          },
+          "decision_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Reason"
+          },
+          "escalated": {
+            "type": "boolean",
+            "title": "Escalated"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "executed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed At"
+          },
+          "execution_attempts": {
+            "type": "integer",
+            "title": "Execution Attempts"
+          },
+          "execution_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Outcome"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "deadline_seconds": {
+            "type": "number",
+            "title": "Deadline Seconds"
+          },
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          },
+          "trace_id": {
+            "type": "string",
+            "title": "Trace Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "requester_id",
+          "purpose",
+          "action_type",
+          "payload",
+          "payload_hash",
+          "diff",
+          "risk_tier",
+          "rule_codes",
+          "route",
+          "status",
+          "approver_id",
+          "approved_hash",
+          "decision_reason",
+          "escalated",
+          "expires_at",
+          "decided_at",
+          "executed_at",
+          "execution_attempts",
+          "execution_outcome",
+          "error_code",
+          "deadline_seconds",
+          "policy_version",
+          "request_id",
+          "trace_id",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ActionView"
+      },
+      "DecisionIn": {
+        "properties": {
+          "payload_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Payload Hash",
+            "description": "The payload_hash the reviewer inspected. Must match exactly."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload_hash"
+        ],
+        "title": "DecisionIn",
+        "examples": [
+          {
+            "payload_hash": "9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c",
+            "reason": "Amount and beneficiary match the invoice."
+          }
+        ]
+      },
+      "EventView": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "step": {
+            "type": "string",
+            "title": "Step"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          },
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Detail"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "step",
+          "action",
+          "actor",
+          "outcome",
+          "policy_version",
+          "detail",
+          "created_at"
+        ],
+        "title": "EventView"
+      },
+      "ExecuteIn": {
+        "properties": {
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload",
+            "description": "The payload the agent is about to execute."
+          },
+          "simulate": {
+            "type": "string",
+            "enum": [
+              "none",
+              "transient_once",
+              "always_transient",
+              "slow"
+            ],
+            "title": "Simulate",
+            "description": "Fault injection for the fixture executor (needs FIXTURE_FAULTS_ENABLED).",
+            "default": "none"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "payload"
+        ],
+        "title": "ExecuteIn",
+        "examples": [
+          {
+            "payload": {
+              "amount_cents": 150000,
+              "currency": "USD",
+              "to_account": "acct-7781"
+            },
+            "simulate": "none"
+          }
+        ]
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "ProposalIn": {
+        "properties": {
+          "task": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 5,
+            "title": "Task",
+            "description": "Natural-language task for the agent."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "task"
+        ],
+        "title": "ProposalIn",
+        "examples": [
+          {
+            "task": "Transfer 1500 dollars to vendor account 7781 for invoice 4411"
+          }
+        ]
+      },
+      "ProposalView": {
+        "properties": {
+          "action_type": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_]{2,39}$",
+            "title": "Action Type"
+          },
+          "purpose": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 5,
+            "title": "Purpose"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload"
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Rationale"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "fixture",
+              "azure"
+            ],
+            "title": "Source"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action_type",
+          "purpose",
+          "payload",
+          "rationale",
+          "source"
+        ],
+        "title": "ProposalView"
+      },
+      "ReasonIn": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "ReasonIn",
+        "examples": [
+          {
+            "reason": "Needs a senior sign-off: amount is above the high-risk threshold."
+          }
+        ]
+      },
+      "SessionView": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "caller_id": {
+            "type": "string",
+            "title": "Caller Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "fixture",
+              "azure"
+            ],
+            "title": "Provider"
+          },
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version"
+          },
+          "fault_injection": {
+            "type": "boolean",
+            "title": "Fault Injection"
+          },
+          "catalog": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Catalog"
+          },
+          "rules": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rules"
+          },
+          "ttl_seconds": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Ttl Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "caller_id",
+          "role",
+          "provider",
+          "policy_version",
+          "fault_injection",
+          "catalog",
+          "rules",
+          "ttl_seconds"
+        ],
+        "title": "SessionView"
+      },
+      "SweepView": {
+        "properties": {
+          "expired": {
+            "type": "integer",
+            "title": "Expired"
+          },
+          "approval_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approval Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expired",
+          "approval_ids"
+        ],
+        "title": "SweepView"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Approval gate",
+      "description": "Submit, review, approve, deny, escalate, execute and audit actions."
+    },
+    {
+      "name": "Session",
+      "description": "Caller identity, policy version and the action catalog."
+    },
+    {
+      "name": "Knowledge base",
+      "description": "Allowlisted source for the Code Explained tab."
+    },
+    {
+      "name": "Operations",
+      "description": "Liveness, readiness and Prometheus metrics."
+    }
+  ]
+}
