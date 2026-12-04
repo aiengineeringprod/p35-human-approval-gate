@@ -7,11 +7,12 @@ import ApprovalQueue from "./ApprovalQueue";
 import Flow from "./Flow";
 import Knowledge, { CODE_TABS } from "./Knowledge";
 import Quiz from "./Quiz";
+import BookLink from "./BookLink";
 import { formatStatus, parsePayload, validateTask } from "./logic";
 import type { ActionView, EventView, ProposalView, Session, Simulation } from "./types";
 
 const WORK_PAGES = ["Approval Queue", "Submit Action", "Audit Trail"] as const;
-const KNOWLEDGE_PAGES = ["About this Project", "Code Explained", "Tools & Frameworks", "Term Glossary", "API Explorer"] as const;
+const KNOWLEDGE_PAGES = ["About this Project", "From the Book", "Code Explained", "Tools & Frameworks", "Term Glossary", "API Explorer"] as const;
 const ICONS: Record<string, LucideIcon> = {
   "Approval Queue": ListChecks, "Submit Action": Send, "Audit Trail": History,
   "About this Project": BookOpen, "Code Explained": Braces, "Tools & Frameworks": ShieldCheck,
@@ -320,6 +321,7 @@ export default function App() {
           <Knowledge page={page} module={module} setModule={setModule} source={source} />
         )}
         {page === "API Explorer" && <ApiExplorer />}
+        {page === "From the Book" && <BookLink />}
         {page === "Check My Understanding" && <Quiz />}
       </main>
     </div>
