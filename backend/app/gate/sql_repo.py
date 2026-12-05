@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, insert, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.contracts import EmergencyStopChange, EmergencyStopEvent, EmergencyStopView
 from app.errors import AppError
 from app.gate.record import ApprovalRecord, AuditEvent
-from app.models import approval_requests, audit_events
+from app.models import approval_requests, audit_events, emergency_stop_events, emergency_stops
 
 RECORD_COLUMNS = [c.name for c in approval_requests.columns]
 
@@ -132,3 +135,39 @@ class SqlApprovalRepository:
         async with self._engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         return True
+
+    async def get_stop(self, tenant_id: str) -> EmergencyStopView:
+        async with self._engine.connect() as conn:
+            row = (await conn.execute(
+                select(emergency_stops).where(emergency_stops.c.tenant_id == tenant_id)
+            )).mappings().first()
+        return EmergencyStopView.model_validate(dict(row)) if row else EmergencyStopView(tenant_id=tenant_id)
+
+    async def set_stop(
+        self, tenant_id: str, change: EmergencyStopChange, actor: str, now: datetime
+    ) -> EmergencyStopView:
+        async with self._engine.begin() as conn:
+            await conn.execute(pg_insert(emergency_stops).values(
+                tenant_id=tenant_id, active=False, version=0,
+            ).on_conflict_do_nothing(index_elements=["tenant_id"]))
+            current = (await conn.execute(
+                select(emergency_stops).where(emergency_stops.c.tenant_id == tenant_id).with_for_update()
+            )).mappings().one()
+            if current["version"] != change.expected_version:
+                raise AppError(409, "CONFLICT", "Emergency stop changed concurrently. Reload before changing it.")
+            state = EmergencyStopView(
+                tenant_id=tenant_id, active=change.active, version=current["version"] + 1,
+                reason=change.reason, changed_by=actor, updated_at=now,
+            )
+            await conn.execute(update(emergency_stops).where(
+                emergency_stops.c.tenant_id == tenant_id
+            ).values(**state.model_dump()))
+            await conn.execute(insert(emergency_stop_events).values(**state.model_dump()))
+        return state
+
+    async def stop_events(self, tenant_id: str) -> list[EmergencyStopEvent]:
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(select(emergency_stop_events).where(
+                emergency_stop_events.c.tenant_id == tenant_id
+            ).order_by(emergency_stop_events.c.id.desc()).limit(100))).mappings().all()
+        return [EmergencyStopEvent.model_validate(dict(row)) for row in rows]

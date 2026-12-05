@@ -75,3 +75,24 @@ audit_events = Table(
     Column("detail", JSONB, nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
 )
+
+emergency_stops = Table(
+    "emergency_stops_v1", metadata,
+    Column("tenant_id", String(80), primary_key=True),
+    Column("active", Boolean, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("reason", String(300), nullable=True),
+    Column("changed_by", String(80), nullable=True),
+    Column("updated_at", DateTime(timezone=True), nullable=True),
+)
+
+emergency_stop_events = Table(
+    "emergency_stop_events_v1", metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("tenant_id", String(80), nullable=False),
+    Column("active", Boolean, nullable=False),
+    Column("version", Integer, nullable=False),
+    Column("reason", String(300), nullable=False),
+    Column("changed_by", String(80), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)

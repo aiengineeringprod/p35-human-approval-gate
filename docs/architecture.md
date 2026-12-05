@@ -32,7 +32,10 @@ flowchart LR
 6. **Decision.** Every decision runs: role, tenant scope, self-approval, senior requirement, expiry, and
    payload binding, in that order. Each step is a transition module.
 7. **Execution.** The payload is re-hashed. A mismatch revokes the approval. A match runs the executor
-   under a deadline with a fixed retry budget. A timeout is an unknown outcome and is never retried.
+   under a deadline with a fixed retry budget. Before every attempt, including retries and policy-auto
+   execution, the gate reads the tenant's durable emergency stop. An active stop denies admission with
+   `409 EMERGENCY_STOP_ACTIVE` and an audit event, without consuming or rebinding the approval.
+   A timeout is an unknown outcome and is never retried.
 8. **Evidence.** Each step writes an audit event with actor, outcome and policy version. Payload values
    are not copied into the trail.
 
@@ -64,3 +67,24 @@ submit ──LOW──────────────► approved (policy) 
 Compose runs `db` (PostgreSQL 16), `api` (FastAPI, one worker), `ui` (nginx serving the build and
 proxying `/api`), and `tracing` (Jaeger). The API and database are internal; only the UI is published on
 `127.0.0.1:5235`. Azure is described in `deploy/azure/main.bicep` as a reference and is not deployed.
+
+## Durable emergency stop
+
+`emergency_stops_v1` holds current tenant state and a monotonically increasing version.
+`emergency_stop_events_v1` records the authenticated actor, reason, version, state and timestamp.
+A senior approver changes state through `PUT /api/v1/emergency-stop`; all authenticated roles can read
+their own tenant state/history. New tenants start inactive at version 0.
+
+The SQL adapter inserts the initial row if needed, locks it with `FOR UPDATE`, checks the caller's
+inspected version and commits the state change plus its audit event in one transaction.
+Concurrent stale resumes fail with `409 CONFLICT`. Reads consult PostgreSQL for every attempt instead
+of relying on a per-worker cached flag. Database failures do not enable execution.
+
+Admission happens when the last stop check permits dispatch. Already admitted calls may finish;
+there is no promise to cancel a remote side effect. Stopped requests keep their original TTL and
+approved hash, so explicit resumption cannot revive an expired or changed approval. LOW submissions
+are persisted before auto-execution admission; a denial leaves their auto-approved row available for
+idempotent replay or later manual execution. Completed-action receipt replays do not dispatch again.
+
+The UI's Emergency Stop page shows state and audited changes. Its role-limited controls and three-second
+status refresh are usability features; authorization and enforcement remain in the backend service.

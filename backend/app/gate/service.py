@@ -12,6 +12,7 @@ from uuid import uuid4
 from app.auth import Principal, require_role
 from app.canonical import payload_hash
 from app.config import Settings
+from app.contracts import EmergencyStopChange, EmergencyStopView
 from app.diff import diff_payloads
 from app.errors import AppError
 from app.executor import FixtureActionExecutor, Simulation, run_bounded
@@ -43,6 +44,13 @@ class ApprovalGate:
         self.executor = executor
         self.settings = settings
         self.clock = clock
+
+    async def emergency_stop(self, actor: Principal) -> EmergencyStopView:
+        return await self.repo.get_stop(actor.tenant_id)
+
+    async def change_emergency_stop(self, actor: Principal, change: EmergencyStopChange) -> EmergencyStopView:
+        require_role(actor, "senior_approver")
+        return await self.repo.set_stop(actor.tenant_id, change, actor.caller_id, self.clock())
 
     # ----- reads -------------------------------------------------------------------------------
     async def get(self, actor: Principal, approval_id: str) -> ApprovalRecord:
@@ -209,6 +217,19 @@ class ApprovalGate:
         return True
 
     async def _execute(self, record: ApprovalRecord, payload: dict, *, simulate: Simulation, actor: str) -> None:
+        async def check_stop() -> None:
+            state = await self.repo.get_stop(record.tenant_id)
+            if state.active:
+                POLICY_DENIALS.labels(rule="EMERGENCY_STOP").inc()
+                await self._audit(
+                    record, step="emergency_stop", action="execute", actor=actor, outcome="blocked",
+                    detail={"stop_version": state.version},
+                )
+                raise AppError(
+                    409, "EMERGENCY_STOP_ACTIVE",
+                    "Tenant execution is stopped. A senior approver must explicitly resume it.",
+                )
+
         with tracer().start_as_current_span("gate.execute") as span:
             span.set_attribute("p35.approval_id", record.id)
             outcome = await run_bounded(
@@ -218,6 +239,7 @@ class ApprovalGate:
                 deadline_seconds=record.deadline_seconds,
                 max_retries=self.settings.max_executor_retries,
                 backoff_seconds=self.settings.executor_backoff_seconds,
+                before_attempt=check_stop,
             )
         if outcome.attempts > 1:
             EXECUTION_RETRIES.inc(outcome.attempts - 1)

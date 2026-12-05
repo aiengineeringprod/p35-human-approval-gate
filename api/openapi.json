@@ -124,6 +124,187 @@
         }
       }
     },
+    "/api/v1/emergency-stop": {
+      "get": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Inspect this tenant's durable execution stop",
+        "operationId": "emergency_stop_api_v1_emergency_stop_get",
+        "parameters": [
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyStopView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Activate or explicitly resume execution (senior approver only)",
+        "description": "Tenant-scoped, durable and audited. Send the inspected expected_version; stale writes conflict. Every automatic/manual executor attempt and retry rechecks the stop immediately before dispatch. Already admitted calls are not cancelled; approvals retain their original hash and expiry.",
+        "operationId": "change_emergency_stop_api_v1_emergency_stop_put",
+        "parameters": [
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmergencyStopChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyStopView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
+    "/api/v1/emergency-stop/events": {
+      "get": {
+        "tags": [
+          "Approval gate"
+        ],
+        "summary": "Read the newest 100 tenant-scoped stop/resume audit records",
+        "operationId": "emergency_stop_events_api_v1_emergency_stop_events_get",
+        "parameters": [
+          {
+            "name": "x-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Per-caller API key.",
+              "title": "X-Api-Key"
+            },
+            "description": "Per-caller API key."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EmergencyStopEvent"
+                  },
+                  "title": "Response Emergency Stop Events Api V1 Emergency Stop Events Get"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or unknown X-API-Key."
+          },
+          "403": {
+            "description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."
+          },
+          "404": {
+            "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
+          },
+          "409": {
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
+          },
+          "422": {
+            "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
+          }
+        }
+      }
+    },
     "/api/v1/proposals": {
       "post": {
         "tags": [
@@ -183,7 +364,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -266,7 +447,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -360,7 +541,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -425,7 +606,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -495,7 +676,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -551,7 +732,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -627,7 +808,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -702,7 +883,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -778,7 +959,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -843,7 +1024,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -857,7 +1038,7 @@
           "Approval gate"
         ],
         "summary": "Execute an approved request with the exact approved payload",
-        "description": "Re-hashes the payload. A changed payload revokes the approval (409). A failed execution returns 502 after the bounded retry budget; a timeout returns 504 with an unknown outcome and is never retried blindly.",
+        "description": "Re-hashes the payload. A changed payload revokes the approval (409). A failed execution returns 502 after the bounded retry budget; a timeout returns 504 with an unknown outcome and is never retried blindly. Every attempt rechecks the tenant emergency stop (409 EMERGENCY_STOP_ACTIVE); a stop does not consume or rebind the approval.",
         "operationId": "execute_api_v1_actions__approval_id__execute_post",
         "parameters": [
           {
@@ -919,7 +1100,7 @@
             "description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."
           },
           "409": {
-            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."
+            "description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, EMERGENCY_STOP_ACTIVE or CONFLICT."
           },
           "422": {
             "description": "VALIDATION_ERROR or PROPOSAL_INVALID."
@@ -1331,6 +1512,136 @@
             "reason": "Amount and beneficiary match the invoice."
           }
         ]
+      },
+      "EmergencyStopChange": {
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "description": "True blocks new execution attempts in this tenant."
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Reason"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "description": "Version last inspected; stale writes conflict."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "active",
+          "reason",
+          "expected_version"
+        ],
+        "title": "EmergencyStopChange"
+      },
+      "EmergencyStopEvent": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "changed_by": {
+            "type": "string",
+            "title": "Changed By"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "active",
+          "version",
+          "reason",
+          "changed_by",
+          "updated_at"
+        ],
+        "title": "EmergencyStopEvent"
+      },
+      "EmergencyStopView": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "title": "Tenant Id"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "default": false
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "default": 0
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "changed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id"
+        ],
+        "title": "EmergencyStopView"
       },
       "EventView": {
         "properties": {

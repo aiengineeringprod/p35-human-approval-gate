@@ -72,3 +72,25 @@ async def test_audit_events_persist_in_order(repo):
 
 async def test_ping_and_readiness_against_postgres(repo):
     assert await repo.ping() is True
+
+
+async def test_stop_survives_repository_recreation_and_concurrent_stale_resume_is_rejected(repo):
+    import asyncio
+
+    from app.contracts import EmergencyStopChange
+
+    tenant = f"stop-{uuid.uuid4()}"
+    change = EmergencyStopChange(active=True, reason="Contain incident", expected_version=0)
+    await repo.set_stop(tenant, change, "senior", datetime.now(UTC))
+    fresh = SqlApprovalRepository(repo._engine)
+    assert (await fresh.get_stop(tenant)).active
+    resume = EmergencyStopChange(active=False, reason="Resolve incident", expected_version=1)
+    outcomes = await asyncio.gather(
+        *(fresh.set_stop(tenant, resume, "senior", datetime.now(UTC)) for _ in range(2)),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(outcome, AppError) and outcome.code == "CONFLICT" for outcome in outcomes) == 1
+    assert (await fresh.get_stop(tenant)).version == 2
+    events = await fresh.stop_events(tenant)
+    assert [event.active for event in events] == [False, True]
+    assert await fresh.stop_events(tenant + "-other") == []

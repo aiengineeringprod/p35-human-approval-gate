@@ -1,10 +1,13 @@
 # Verification
 
-Status of this build: **backend and frontend verified natively. Docker Compose was not run** because the
+Latest run (2026-12-05): **fixture Docker Compose passed 177 backend, 20 frontend and 3 browser tests**.
+The emergency-stop run below supersedes the original Docker limitation, not the live-cloud limitations.
+
+Historical native build: **backend and frontend verified natively. Docker Compose was not run** because the
 Docker engine did not respond (`docker info` timed out, and this run forbids restarting it). Live Azure was
 not reachable, so everything ran in `MODEL_PROVIDER=fixture` mode.
 
-## Results
+## Historical native results
 
 | Suite | Command | Result |
 | --- | --- | --- |
@@ -47,7 +50,7 @@ path contains a colon, which breaks Vitest's jsdom suites and some Vite tooling.
 | 7 Health, readiness, metrics | `/health/live`, `/health/ready` (checks the database), `/metrics` |
 | 8 Deterministic fixtures and replayable scenarios | `FixtureProvider`, `FixtureActionExecutor`, `eval/scenarios.v1.json`, `fixtures/seed_demo.py` |
 
-## Not verified (explicit)
+## Historical unverified controls
 - **Docker Compose**: not run. `docker compose config --quiet` and `up --build -d` were not executed.
 - **Live Azure OpenAI**: not called. `AzureJsonChat` is untested against a real endpoint.
 - **Jaeger traces**: the exporter is configured for the Compose collector, but no trace was inspected.
@@ -55,3 +58,46 @@ path contains a colon, which breaks Vitest's jsdom suites and some Vite tooling.
 - **Azure Bicep**: not compiled or deployed.
 - **Load test scale**: 400 requests on one laptop, one worker. Not a capacity claim.
 - **Signed audit log, retention jobs, rate limiting, key rotation, row-level security**: deferred (see README).
+
+## Emergency-stop fixture Compose run (2026-12-05)
+
+```bash
+python3 .github/scripts/compose_ci.py --project-id p35 --browser
+```
+
+The portfolio harness invoked this standalone verifier with browser checks enabled.
+[JSON evidence and redacted logs](../../../quality/ci-checks/p35-emergency-stop/results.json)
+retain the command results, fixture provider, source digest and cleanup result.
+Source was unchanged during the run:
+
+```text
+1feffa3b25d21343ad4af451e8379f6ad5d715e9d496f409358e728bced0dd8e
+```
+
+| Check | Result |
+| --- | --- |
+| Compose configuration, image builds and runtime/database readiness | passed |
+| Backend suite, including PostgreSQL integration | **177 passed** |
+| Complete backend Ruff check (`ruff check app tests`) | passed |
+| Frontend Vitest | **20 passed** |
+| TypeScript and Vite production build | passed |
+| HTTP/OpenAPI/Swagger through the UI proxy | passed; **17 OpenAPI paths** |
+| Playwright | **3 passed**, including senior stop/resume and blocked approved execution |
+| Owned temporary stack/volume cleanup | passed |
+| New emergency-stop screenshot | captured and copied to [project docs](screenshots/emergency-stop.png) |
+
+The original ten screenshots remain historical; the emergency-stop screenshot is from this container run.
+The API snapshot was exported from the validated backend image using newly generated fixture credentials.
+Neither the verifier nor the export read the local `.env`. Existing databases/volumes were not migrated,
+deleted or used for this campaign.
+
+New tests verify already-approved execution is denied without a side effect or approval rebinding,
+stop checks before retries and automatic LOW execution, unaffected foreign tenants, senior-only control,
+stale resume conflicts, HTTP validation/denial envelopes, durable state after repository recreation,
+concurrent PostgreSQL compare-and-set and ordered stop/resume audit records. Completed-action replays
+still return their existing receipt without starting another executor attempt.
+
+The stop is an **admission gate**, not remote cancellation: already admitted calls may finish.
+This working-tree run is not a clean-checkout or hosted Actions result. No live Azure call/deployment,
+process-kill recovery test, new load test, signed-audit review or external trace-collector verification
+was performed. Acceptance remains unchecked.

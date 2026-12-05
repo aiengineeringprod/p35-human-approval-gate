@@ -54,3 +54,22 @@ CREATE TABLE IF NOT EXISTS approval_audit_events_v1 (
 );
 
 CREATE INDEX IF NOT EXISTS approval_audit_request_idx ON approval_audit_events_v1 (approval_id, id);
+
+CREATE TABLE IF NOT EXISTS emergency_stops_v1 (
+    tenant_id varchar(80) PRIMARY KEY,
+    active boolean NOT NULL,
+    version integer NOT NULL,
+    reason varchar(300),
+    changed_by varchar(80),
+    updated_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS emergency_stop_events_v1 (
+    id bigserial PRIMARY KEY,
+    tenant_id varchar(80) NOT NULL,
+    active boolean NOT NULL,
+    version integer NOT NULL,
+    reason varchar(300) NOT NULL,
+    changed_by varchar(80) NOT NULL,
+    updated_at timestamptz NOT NULL
+);

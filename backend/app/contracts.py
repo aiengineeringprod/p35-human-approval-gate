@@ -179,3 +179,29 @@ class ErrorDetail(BaseModel):
 class ErrorEnvelope(BaseModel):
     error: ErrorDetail
     request_id: str
+
+
+class EmergencyStopChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    active: bool = Field(strict=True, description="True blocks new execution attempts in this tenant.")
+    reason: str = Field(min_length=5, max_length=300)
+    expected_version: int = Field(ge=0, strict=True, description="Version last inspected; stale writes conflict.")
+
+
+class EmergencyStopView(BaseModel):
+    tenant_id: str
+    active: bool = False
+    version: int = 0
+    reason: str | None = None
+    changed_by: str | None = None
+    updated_at: datetime | None = None
+
+
+class EmergencyStopEvent(BaseModel):
+    id: int
+    tenant_id: str
+    active: bool
+    version: int
+    reason: str
+    changed_by: str
+    updated_at: datetime

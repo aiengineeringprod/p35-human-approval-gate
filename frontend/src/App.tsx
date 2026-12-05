@@ -4,6 +4,8 @@ import { BookOpen, Braces, FileText, GraduationCap, ListChecks, LogOut, Send, Sh
 import type { LucideIcon } from "lucide-react";
 import ApiExplorer from "./ApiExplorer";
 import ApprovalQueue from "./ApprovalQueue";
+import EmergencyStop from "./EmergencyStop";
+import type { StopEvent, StopState } from "./EmergencyStop";
 import Flow from "./Flow";
 import Knowledge, { CODE_TABS } from "./Knowledge";
 import Quiz from "./Quiz";
@@ -11,10 +13,11 @@ import BookLink from "./BookLink";
 import { formatStatus, parsePayload, validateTask } from "./logic";
 import type { ActionView, EventView, ProposalView, Session, Simulation } from "./types";
 
-const WORK_PAGES = ["Approval Queue", "Submit Action", "Audit Trail"] as const;
+const WORK_PAGES = ["Approval Queue", "Submit Action", "Audit Trail", "Emergency Stop"] as const;
 const KNOWLEDGE_PAGES = ["About this Project", "From the Book", "Code Explained", "Tools & Frameworks", "Term Glossary", "API Explorer"] as const;
 const ICONS: Record<string, LucideIcon> = {
   "Approval Queue": ListChecks, "Submit Action": Send, "Audit Trail": History,
+  "Emergency Stop": ShieldCheck,
   "About this Project": BookOpen, "Code Explained": Braces, "Tools & Frameworks": ShieldCheck,
   "Term Glossary": FileText, "API Explorer": Braces,
 };
@@ -49,6 +52,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [actions, setActions] = useState<ActionView[]>([]);
+  const [stop, setStop] = useState<StopState | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [events, setEvents] = useState<EventView[]>([]);
   const [simulation, setSimulation] = useState<Simulation>("none");
@@ -77,10 +81,12 @@ export default function App() {
     if (!key) return;
     try {
       // Open work is always listed, however old it is. Recent outcomes fill in the rest.
-      const [recent, open] = await Promise.all([
+      const [recent, open, executionGate] = await Promise.all([
         api<ActionView[]>("/api/v1/actions?limit=100", key),
         api<ActionView[]>("/api/v1/actions?status=pending_approval,escalated,approved&limit=200", key),
+        api<StopState>("/api/v1/emergency-stop", key),
       ]);
+      setStop(executionGate);
       const merged = new Map<string, ActionView>();
       for (const row of [...open, ...recent]) merged.set(row.id, row);
       setActions([...merged.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)));
@@ -88,6 +94,10 @@ export default function App() {
       setError(message(failure, "Could not load requests."));
     }
   }, [key]);
+
+  const loadStopEvents = useCallback(
+    () => api<StopEvent[]>("/api/v1/emergency-stop/events", key), [key],
+  );
 
   useEffect(() => {
     if (!key) return;
@@ -224,7 +234,7 @@ export default function App() {
         </nav>
         <div className="who">
           <span>{session.caller_id}</span><span className="muted">{session.role} · {session.tenant_id}</span>
-          <button className="link" onClick={() => { setKey(""); setSession(null); setActions([]); setSelectedId(""); }}>
+          <button className="link" onClick={() => { setKey(""); setSession(null); setActions([]); setSelectedId(""); setStop(null); }}>
             <LogOut size={14} /> Sign out
           </button>
         </div>
@@ -241,6 +251,21 @@ export default function App() {
         )}
         {error && <p className="error" role="alert">{error}</p>}
         {notice && <p className="notice" role="status">{notice}</p>}
+        {stop?.tenant_id === session.tenant_id && stop.active &&
+          <p className="error" role="status">Emergency stop active: new executor attempts are blocked.</p>}
+
+        {page === "Emergency Stop" && <EmergencyStop
+          state={stop?.tenant_id === session.tenant_id ? stop : null}
+          role={session.role} busy={busy} loadEvents={loadStopEvents} onError={setError}
+          onChange={(active, reason) => {
+            if (!stop) { setError("Load the execution gate before changing it."); return; }
+            void run(active ? "Execution stopped." : "Execution resumed.", async () => {
+              setStop(await api<StopState>("/api/v1/emergency-stop", key, {
+                method: "PUT", body: JSON.stringify({ active, reason, expected_version: stop.version }),
+              }));
+            });
+          }}
+        />}
 
         {page === "Approval Queue" && (
           <section className="fade-in">

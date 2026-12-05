@@ -6,8 +6,8 @@ senior approver, and can never be granted by the person who requested the action
 
 ## Run with Docker Compose (primary path)
 
-> **Status in this verification run: not executed.** The Docker engine did not respond. The commands below
-> are the documented path. Native verification is described under "Run natively".
+> The original native verification could not use Docker. Current container evidence is tracked separately
+> in [verification](docs/verification.md); use the portable fixture Compose verifier below to reproduce it.
 
 ```bash
 cd p35-human-approval-gate
@@ -38,6 +38,8 @@ Optional tests in containers: `docker compose --profile test run --rm tests` (ba
 | Mobile width (390 px) | Sign in |
 | ![Mobile](docs/screenshots/mobile-approval-queue.png) | ![Sign in](docs/screenshots/sign-in.png) |
 
+![Emergency stop and durable audit history](docs/screenshots/emergency-stop.png)
+
 ## What it does
 - **Risk tiers.** LOW executes automatically. MEDIUM, HIGH and CRITICAL need a human. Unknown action types
   are BLOCKED by default. Rules live one per file in `backend/app/risk/rules/`, and a rule can only raise a tier.
@@ -49,6 +51,10 @@ Optional tests in containers: `docker compose --profile test run --rm tests` (ba
   `senior_approver`. `POST /api/v1/actions/sweep-expired` expires overdue requests.
 - **Execution.** A fixture executor runs under a deadline with a bounded retry budget. A timeout is an
   unknown outcome that is never retried blindly.
+- **Emergency stop.** A durable tenant-scoped gate is checked immediately before every executor attempt,
+  including automatic LOW actions and retries. Only a senior approver may stop or explicitly resume it.
+  Already admitted calls may finish; this is not remote cancellation. Approvals keep their original
+  payload binding and TTL. A stale stop/resume write conflicts rather than clearing a newer stop.
 - **Audit.** Every step is recorded with actor, outcome and policy version. Payload values are not copied in.
 
 ## Roles (set by API key, never by the body)
@@ -56,7 +62,7 @@ Optional tests in containers: `docker compose --profile test run --rm tests` (ba
 | --- | --- |
 | requester (agent) | propose, submit, withdraw own, execute own approved request |
 | approver | approve, deny or escalate requests (not their own) |
-| senior_approver | approve or deny anything, including escalated and CRITICAL requests |
+| senior_approver | approve or deny anything, including escalated and CRITICAL requests; stop/resume tenant execution |
 | auditor | read the tenant's requests and audit trail; no decisions |
 
 ## Architecture
@@ -99,6 +105,31 @@ Counts and results are in `docs/verification.md`.
   `PAYLOAD_CHANGED_AFTER_APPROVAL`, `IDEMPOTENCY_CONFLICT`, `CONFLICT`, `EXECUTOR_UNAVAILABLE` (502),
   `DEPENDENCY_TIMEOUT` (504) and `UNKNOWN_REMOTE_OUTCOME` (409).
 
+### Emergency-stop API and UI
+
+The **Emergency Stop** left-menu page shows the current gate and its stop/resume audit history.
+All authenticated roles can inspect their tenant; only `senior_approver` can change it.
+
+| Operation | Contract |
+| --- | --- |
+| `GET /api/v1/emergency-stop` | Current tenant state; a new tenant starts inactive at version 0 |
+| `PUT /api/v1/emergency-stop` | Strict boolean `active`, 5-300 character `reason`, nonnegative integer `expected_version`; senior only |
+| `GET /api/v1/emergency-stop/events` | Newest 100 tenant-scoped change events |
+
+Each change and its audit event commit in one transaction. PostgreSQL row locking and the inspected
+version prevent concurrent stale resumes. State is shared across API instances and survives repository
+recreation. A stopped execution returns `409 EMERGENCY_STOP_ACTIVE`, audits the denial, and leaves the
+approval unconsumed. LOW submissions persist their auto-approved request before this denial; find it
+in the queue or replay the submission key, then execute after an explicit resume.
+
+Reproduce the complete fixture browser gate:
+
+```bash
+python3 .github/scripts/compose_ci.py --project-id p35 --browser
+```
+
+This generates temporary credentials for all approval roles without reading your local `.env`.
+
 ## Security
 The threat model is in `security/threat-model.md` (STRIDE, with a test for each row). Highlights:
 - Identity comes only from `X-API-Key`. Request bodies reject unknown fields.
@@ -112,13 +143,15 @@ The threat model is in `security/threat-model.md` (STRIDE, with a test for each 
 - **409 PAYLOAD_HASH_MISMATCH.** The request changed since you reviewed it. Reload and review the new hash.
 - **409 PAYLOAD_CHANGED_AFTER_APPROVAL.** The payload differs from the approved one, so the approval was revoked. Submit a new request.
 - **409 APPROVAL_EXPIRED.** The window passed. Submit again; the old record is `expired`.
+- **409 EMERGENCY_STOP_ACTIVE.** New execution attempts are blocked. A senior must explicitly resume;
+  the original approval still needs to satisfy its hash and expiry checks.
 - **403 ESCALATION_REQUIRED.** The request was escalated or is CRITICAL. A senior approver must decide.
 - **504 DEPENDENCY_TIMEOUT.** The outcome is unknown. Do not retry. Check the downstream system by request ID.
 - **`/health/ready` returns 503.** PostgreSQL is not reachable from the API. Check `DATABASE_URL`.
 - **Vitest or Vite fails with a colon in the path.** Run the frontend tests from a copy whose path has no colon.
 
 ## Limitations and deferred controls
-- Docker Compose was not executed in the verification run (see `docs/verification.md`).
+- The original native run did not execute Compose; see [verification](docs/verification.md) for newer evidence.
 - Azure OpenAI is wired behind a provider adapter but was not called. Fixture mode is the default.
 - No LangGraph graph: the gate is a transition table over durable rows (ADR 0001).
 - Not implemented: a signed or hash-chained audit log, retention and deletion jobs, rate limiting at the edge,

@@ -80,6 +80,42 @@ def test_full_approval_flow_over_http(api):
     assert done.status_code == 200 and done.json()["status"] == "executed"
 
 
+def test_emergency_stop_http_blocks_approved_execution_and_audits_explicit_resume(api):
+    rec = api.post("/api/v1/actions", json=submit_body(), headers=hdr("K-REQ-AGENT-1", "stop-http-001")).json()
+    api.post(f"/api/v1/actions/{rec['id']}/approve", json={"payload_hash": rec["payload_hash"]},
+             headers=hdr("K-APPROVER-1"))
+    endpoint = "/api/v1/emergency-stop"
+    initial = api.get(endpoint, headers=hdr("K-SENIOR-1")).json()
+    assert initial["active"] is False and initial["version"] == 0
+    stop = api.put(endpoint, headers=hdr("K-SENIOR-1"), json={
+        "active": True, "reason": "Incident containment", "expected_version": 0,
+    })
+    assert stop.status_code == 200 and stop.json()["version"] == 1
+    blocked = api.post(f"/api/v1/actions/{rec['id']}/execute", json={"payload": rec["payload"]},
+                       headers=hdr("K-REQ-AGENT-1"))
+    assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "EMERGENCY_STOP_ACTIVE"
+    assert api.app.state.executor.side_effects == 0
+    assert api.get(endpoint, headers=hdr("K-OTHER-REQ")).json()["active"] is False
+    assert api.get(endpoint + "/events", headers=hdr("K-OTHER-REQ")).json() == []
+    assert api.put(endpoint, headers=hdr("K-SENIOR-1"), json={
+        "active": False, "reason": "Incident resolved", "expected_version": 1,
+    }).status_code == 200
+    assert api.post(f"/api/v1/actions/{rec['id']}/execute", json={"payload": rec["payload"]},
+                    headers=hdr("K-REQ-AGENT-1")).json()["status"] == "executed"
+    history = api.get(endpoint + "/events", headers=hdr("K-AUDITOR-1")).json()
+    assert [event["active"] for event in history] == [False, True]
+
+
+def test_emergency_stop_http_rejects_role_escalation_and_invalid_controls(api):
+    endpoint = "/api/v1/emergency-stop"
+    valid = {"active": True, "reason": "Incident containment", "expected_version": 0}
+    assert api.get(endpoint).status_code == 401
+    assert api.put(endpoint, json=valid, headers=hdr("K-APPROVER-1")).status_code == 403
+    for invalid in ({"active": "false"}, {"reason": "x"}, {"expected_version": -1}, {"tenant_id": "t2"}):
+        assert api.put(endpoint, json={**valid, **invalid}, headers=hdr("K-SENIOR-1")).status_code == 422
+    assert api.get(endpoint + "/events", headers=hdr("K-SENIOR-1")).json() == []
+
+
 def test_execute_with_changed_payload_is_409_and_revokes(api):
     rec = api.post("/api/v1/actions", json=submit_body(), headers=hdr("K-REQ-AGENT-1", "idem-bind-0001")).json()
     api.post(f"/api/v1/actions/{rec['id']}/approve", json={"payload_hash": rec["payload_hash"]},

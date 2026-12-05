@@ -1,4 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 
 // The smoke test needs a running stack and an approver key from .env (never committed).
 const approverKey = process.env.P35_APPROVER_KEY ?? "";
@@ -34,4 +37,45 @@ test("a requester sees no approve control on any request", async ({ page }) => {
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Approval queue" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve this payload" })).toHaveCount(0);
+});
+
+test("senior stop blocks an approved action until an audited explicit resume", async ({ page, request }) => {
+  const seniorKey = process.env.P35_SENIOR_APPROVER_KEY;
+  const requesterKey = process.env.P35_REQUESTER_KEY;
+  if (!seniorKey || !requesterKey) throw new Error("Senior and requester keys are required for this scenario");
+  const payload = { amount_cents: 150000, currency: "USD", to_account: "fixture-account" };
+  const created = await request.post("/api/v1/actions", {
+    headers: { "X-API-Key": requesterKey, "Idempotency-Key": randomUUID() },
+    data: { purpose: "Verify emergency containment", action_type: "transfer_funds", payload },
+  });
+  expect(created.status()).toBe(201);
+  const action = await created.json();
+  expect((await request.post(`/api/v1/actions/${action.id}/approve`, {
+    headers: { "X-API-Key": approverKey }, data: { payload_hash: action.payload_hash },
+  })).status()).toBe(200);
+  await page.goto("/");
+  await page.getByLabel("API key").fill(seniorKey);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Emergency Stop", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Execution enabled", exact: true })).toBeVisible();
+  await page.getByLabel("Reason for stop or resume").fill("Contain the fixture incident");
+  await page.getByRole("button", { name: "Activate emergency stop" }).click();
+  await expect(page.getByRole("heading", { name: "Execution stopped", exact: true })).toBeVisible();
+  const blocked = await request.post(`/api/v1/actions/${action.id}/execute`, {
+    headers: { "X-API-Key": requesterKey }, data: { payload },
+  });
+  expect(blocked.status()).toBe(409);
+  expect((await blocked.json()).error.code).toBe("EMERGENCY_STOP_ACTIVE");
+  await expect(page.locator("table.audit")).toContainText("Contain the fixture incident");
+  const screenshots = process.env.P35_SCREENSHOT_DIR || "docs/screenshots";
+  mkdirSync(screenshots, { recursive: true });
+  await page.screenshot({ path: join(screenshots, "emergency-stop.png"), fullPage: true });
+  await page.getByLabel("Reason for stop or resume").fill("Fixture incident resolved");
+  await page.getByRole("button", { name: "Resume execution" }).click();
+  await expect(page.getByRole("heading", { name: "Execution enabled", exact: true })).toBeVisible();
+  const done = await request.post(`/api/v1/actions/${action.id}/execute`, {
+    headers: { "X-API-Key": requesterKey }, data: { payload },
+  });
+  expect(done.status()).toBe(200);
+  expect((await done.json()).status).toBe("executed");
 });

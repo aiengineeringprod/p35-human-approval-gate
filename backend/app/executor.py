@@ -6,6 +6,7 @@ A timeout is an unknown outcome: the side effect may have happened, so it is nev
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -56,11 +57,14 @@ async def run_bounded(
     deadline_seconds: float,
     max_retries: int,
     backoff_seconds: float,
+    before_attempt: Callable[[], Awaitable[None]] | None = None,
 ) -> ExecutionOutcome:
     attempt = 0
     try:
         async with asyncio.timeout(deadline_seconds):
             while True:
+                if before_attempt is not None:
+                    await before_attempt()
                 attempt += 1
                 try:
                     receipt = await executor.perform(

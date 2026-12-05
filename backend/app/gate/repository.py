@@ -6,13 +6,20 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Protocol
 
+from app.contracts import EmergencyStopChange, EmergencyStopEvent, EmergencyStopView
 from app.errors import AppError
 from app.gate.record import ApprovalRecord, AuditEvent
 
 
 class ApprovalRepository(Protocol):
+    async def get_stop(self, tenant_id: str) -> EmergencyStopView: ...
+    async def set_stop(
+        self, tenant_id: str, change: EmergencyStopChange, actor: str, now: datetime
+    ) -> EmergencyStopView: ...
+    async def stop_events(self, tenant_id: str) -> list[EmergencyStopEvent]: ...
     async def add(self, record: ApprovalRecord) -> None: ...
     async def get(self, tenant_id: str, approval_id: str) -> ApprovalRecord | None: ...
     async def get_by_idempotency(self, tenant_id: str, key: str) -> ApprovalRecord | None: ...
@@ -29,6 +36,8 @@ class MemoryApprovalRepository:
     """Copies on read and write, like a database, so callers cannot mutate stored state by accident."""
 
     def __init__(self) -> None:
+        self._stops: dict[str, EmergencyStopView] = {}
+        self._stop_events: list[EmergencyStopEvent] = []
         self._records: dict[str, ApprovalRecord] = {}
         self._events: list[AuditEvent] = []
         self._next_event_id = 1
@@ -80,3 +89,24 @@ class MemoryApprovalRepository:
 
     async def ping(self) -> bool:
         return True
+
+    async def get_stop(self, tenant_id: str) -> EmergencyStopView:
+        return copy.deepcopy(self._stops.get(tenant_id, EmergencyStopView(tenant_id=tenant_id)))
+
+    async def set_stop(
+        self, tenant_id: str, change: EmergencyStopChange, actor: str, now: datetime
+    ) -> EmergencyStopView:
+        current = self._stops.get(tenant_id, EmergencyStopView(tenant_id=tenant_id))
+        if current.version != change.expected_version:
+            raise AppError(409, "CONFLICT", "Emergency stop changed concurrently. Reload before changing it.")
+        state = EmergencyStopView(
+            tenant_id=tenant_id, active=change.active, version=current.version + 1,
+            reason=change.reason, changed_by=actor, updated_at=now,
+        )
+        event = EmergencyStopEvent(id=len(self._stop_events) + 1, **state.model_dump())
+        self._stops[tenant_id] = copy.deepcopy(state)
+        self._stop_events.append(event)
+        return state
+
+    async def stop_events(self, tenant_id: str) -> list[EmergencyStopEvent]:
+        return copy.deepcopy([event for event in reversed(self._stop_events) if event.tenant_id == tenant_id][:100])

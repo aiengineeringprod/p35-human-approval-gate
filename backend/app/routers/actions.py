@@ -11,6 +11,9 @@ from app.contracts import (
     ActionIn,
     ActionView,
     DecisionIn,
+    EmergencyStopChange,
+    EmergencyStopEvent,
+    EmergencyStopView,
     EventView,
     ExecuteIn,
     ProposalIn,
@@ -30,7 +33,8 @@ ERROR_RESPONSES = {
     403: {"description": "FORBIDDEN, SELF_APPROVAL_FORBIDDEN or ESCALATION_REQUIRED."},
     404: {"description": "NOT_FOUND: the request does not exist or is outside your tenant or scope."},
     409: {"description": "Conflict: INVALID_TRANSITION, APPROVAL_EXPIRED, PAYLOAD_HASH_MISMATCH, "
-          "PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME or CONFLICT."},
+          "PAYLOAD_CHANGED_AFTER_APPROVAL, IDEMPOTENCY_CONFLICT, UNKNOWN_REMOTE_OUTCOME, "
+          "EMERGENCY_STOP_ACTIVE or CONFLICT."},
     422: {"description": "VALIDATION_ERROR or PROPOSAL_INVALID."},
 }
 
@@ -46,6 +50,36 @@ def to_view(record: ApprovalRecord) -> ActionView:
 
 def to_event(event: AuditEvent) -> EventView:
     return EventView(**{name: getattr(event, name) for name in EventView.model_fields})
+
+
+@router.get("/emergency-stop", response_model=EmergencyStopView, responses=ERROR_RESPONSES,
+            summary="Inspect this tenant's durable execution stop")
+async def emergency_stop(
+    gate: ApprovalGate = Depends(get_gate), principal: Principal = Depends(current_principal),
+) -> EmergencyStopView:
+    return await gate.emergency_stop(principal)
+
+
+@router.put(
+    "/emergency-stop", response_model=EmergencyStopView, responses=ERROR_RESPONSES,
+    summary="Activate or explicitly resume execution (senior approver only)",
+    description="Tenant-scoped, durable and audited. Send the inspected expected_version; stale writes conflict. "
+    "Every automatic/manual executor attempt and retry rechecks the stop immediately before dispatch. "
+    "Already admitted calls are not cancelled; approvals retain their original hash and expiry.",
+)
+async def change_emergency_stop(
+    body: EmergencyStopChange, gate: ApprovalGate = Depends(get_gate),
+    principal: Principal = Depends(current_principal),
+) -> EmergencyStopView:
+    return await gate.change_emergency_stop(principal, body)
+
+
+@router.get("/emergency-stop/events", response_model=list[EmergencyStopEvent], responses=ERROR_RESPONSES,
+            summary="Read the newest 100 tenant-scoped stop/resume audit records")
+async def emergency_stop_events(
+    gate: ApprovalGate = Depends(get_gate), principal: Principal = Depends(current_principal),
+) -> list[EmergencyStopEvent]:
+    return await gate.repo.stop_events(principal.tenant_id)
 
 
 @router.post(
@@ -219,7 +253,8 @@ async def cancel(
     summary="Execute an approved request with the exact approved payload",
     description="Re-hashes the payload. A changed payload revokes the approval (409). A failed execution "
     "returns 502 after the bounded retry budget; a timeout returns 504 with an unknown outcome and is never "
-    "retried blindly.",
+    "retried blindly. Every attempt rechecks the tenant emergency stop (409 EMERGENCY_STOP_ACTIVE); "
+    "a stop does not consume or rebind the approval.",
     responses={**ERROR_RESPONSES, 403: {"description": "FORBIDDEN or FAULT_INJECTION_DISABLED."},
                502: {"description": "EXECUTOR_UNAVAILABLE after the retry budget."},
                504: {"description": "Unknown remote outcome: DEPENDENCY_TIMEOUT."}},
